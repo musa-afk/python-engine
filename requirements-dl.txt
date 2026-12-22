@@ -1,0 +1,3 @@
+# Optional Deep Learning Challengers (Phase 5 Benchmark Gate)
+# Only installed/promoted if out-of-sample validation beats ML + Statistical baselines.
+torch>=2.5.0
