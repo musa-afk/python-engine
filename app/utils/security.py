@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import time
+import logging
 from fastapi import Depends, HTTPException, Request, status
 
 from app.config import Settings, get_settings
@@ -25,7 +26,18 @@ async def verify_hmac_request(
     auth_header = request.headers.get("authorization", "")
     expected_auth = f"Bearer {settings.quant_engine_token}"
     if not hmac.compare_digest(auth_header, expected_auth):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid bearer token.")
+        received_token = auth_header.removeprefix("Bearer ").strip()
+
+        logging.warning(
+            "QUANT AUTH TOKEN MISMATCH | received=%s | configured=%s",
+            hashlib.sha256(received_token.encode()).hexdigest()[:12],
+            hashlib.sha256(settings.quant_engine_token.encode()).hexdigest()[:12],
+        )
+
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid bearer token.",
+        )
 
     ts_header = request.headers.get("x-engine-timestamp", "")
     sig_header = request.headers.get("x-engine-signature", "")
