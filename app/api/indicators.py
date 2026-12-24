@@ -147,64 +147,23 @@ def compute_and_store_indicators(req: ComputeIndicatorsRequest) -> dict[str, Any
             }
         )
 
-    upsert_sql = text(
-        """
-        INSERT INTO market_indicators (
-            asset_id, exchange_code, timeframe, candle_open_time_utc,
-            sma_9, sma_20, sma_50, sma_100, sma_200,
-            ema_9, ema_20, ema_21, ema_50, ema_100, ema_200,
-            vwap, anchored_vwap, adx_14, supertrend_val, supertrend_dir, psar, ichimoku_json,
-            rsi_7, rsi_14, rsi_21, macd_line, macd_signal, macd_hist,
-            stoch_k, stoch_d, roc_14, momentum_10, cci_20, williams_r_14,
-            atr_14, realized_vol_20, hist_vol_30, vol_percentile, vol_regime_state,
-            bb_upper, bb_mid, bb_lower, keltner_upper, keltner_lower,
-            donchian_upper, donchian_lower,
-            obv, mfi_14, cmf_20, volume_delta, cvd, rel_volume_20, taker_buy_sell_ratio,
-            structure_json, candlestick_patterns_json, computed_at_utc
-        ) VALUES (
-            :asset_id, :exchange_code, :timeframe, :candle_open_time_utc,
-            :sma_9, :sma_20, :sma_50, :sma_100, :sma_200,
-            :ema_9, :ema_20, :ema_21, :ema_50, :ema_100, :ema_200,
-            :vwap, :anchored_vwap, :adx_14, :supertrend_val, :supertrend_dir, :psar, :ichimoku_json,
-            :rsi_7, :rsi_14, :rsi_21, :macd_line, :macd_signal, :macd_hist,
-            :stoch_k, :stoch_d, :roc_14, :momentum_10, :cci_20, :williams_r_14,
-            :atr_14, :realized_vol_20, :hist_vol_30, :vol_percentile, :vol_regime_state,
-            :bb_upper, :bb_mid, :bb_lower, :keltner_upper, :keltner_lower,
-            :donchian_upper, :donchian_lower,
-            :obv, :mfi_14, :cmf_20, :volume_delta, :cvd, :rel_volume_20, :taker_buy_sell_ratio,
-            :structure_json, :candlestick_patterns_json, UTC_TIMESTAMP(3)
-        )
-        ON DUPLICATE KEY UPDATE
-            sma_9 = VALUES(sma_9), sma_20 = VALUES(sma_20), sma_50 = VALUES(sma_50),
-            sma_100 = VALUES(sma_100), sma_200 = VALUES(sma_200),
-            ema_9 = VALUES(ema_9), ema_20 = VALUES(ema_20), ema_21 = VALUES(ema_21),
-            ema_50 = VALUES(ema_50), ema_100 = VALUES(ema_100), ema_200 = VALUES(ema_200),
-            vwap = VALUES(vwap), anchored_vwap = VALUES(anchored_vwap),
-            adx_14 = VALUES(adx_14), supertrend_val = VALUES(supertrend_val),
-            supertrend_dir = VALUES(supertrend_dir), psar = VALUES(psar),
-            ichimoku_json = VALUES(ichimoku_json),
-            rsi_7 = VALUES(rsi_7), rsi_14 = VALUES(rsi_14), rsi_21 = VALUES(rsi_21),
-            macd_line = VALUES(macd_line), macd_signal = VALUES(macd_signal), macd_hist = VALUES(macd_hist),
-            stoch_k = VALUES(stoch_k), stoch_d = VALUES(stoch_d), roc_14 = VALUES(roc_14),
-            momentum_10 = VALUES(momentum_10), cci_20 = VALUES(cci_20), williams_r_14 = VALUES(williams_r_14),
-            atr_14 = VALUES(atr_14), realized_vol_20 = VALUES(realized_vol_20),
-            hist_vol_30 = VALUES(hist_vol_30), vol_percentile = VALUES(vol_percentile),
-            vol_regime_state = VALUES(vol_regime_state),
-            bb_upper = VALUES(bb_upper), bb_mid = VALUES(bb_mid), bb_lower = VALUES(bb_lower),
-            keltner_upper = VALUES(keltner_upper), keltner_lower = VALUES(keltner_lower),
-            donchian_upper = VALUES(donchian_upper), donchian_lower = VALUES(donchian_lower),
-            obv = VALUES(obv), mfi_14 = VALUES(mfi_14), cmf_20 = VALUES(cmf_20),
-            volume_delta = VALUES(volume_delta), cvd = VALUES(cvd),
-            rel_volume_20 = VALUES(rel_volume_20), taker_buy_sell_ratio = VALUES(taker_buy_sell_ratio),
-            structure_json = VALUES(structure_json),
-            candlestick_patterns_json = VALUES(candlestick_patterns_json),
-            computed_at_utc = UTC_TIMESTAMP(3)
-        """
-    )
+    cols = list(records[0].keys())
+    col_list = ", ".join(cols) + ", computed_at_utc"
+    update_cols = [c for c in cols if c not in ("asset_id", "exchange_code", "timeframe", "candle_open_time_utc")]
+    update_sql = ", ".join(f"{c} = VALUES({c})" for c in update_cols) + ", computed_at_utc = UTC_TIMESTAMP(3)"
 
     with engine.begin() as conn:
-        for i in range(0, len(records), 200):
-            conn.execute(upsert_sql, records[i : i + 200])
+        for i in range(0, len(records), 100):
+            chunk = records[i : i + 100]
+            value_clauses = []
+            params: dict[str, Any] = {}
+            for r_idx, rec in enumerate(chunk):
+                placeholders = ", ".join(f":{c}_{r_idx}" for c in cols)
+                value_clauses.append(f"({placeholders}, UTC_TIMESTAMP(3))")
+                for c, v in rec.items():
+                    params[f"{c}_{r_idx}"] = v
+            sql = text(f"INSERT INTO market_indicators ({col_list}) VALUES {', '.join(value_clauses)} ON DUPLICATE KEY UPDATE {update_sql}")
+            conn.execute(sql, params)
 
     latest = records[-1]
     return {
